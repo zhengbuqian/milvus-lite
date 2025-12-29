@@ -17,378 +17,399 @@ project(milvus-lite)
 
 option(ENABLE_UNIT_TESTS "Enable unit tests" ON)
 message(STATUS "Enable testing: ${ENABLE_UNIT_TESTS}")
-option(USE_SYSTEM_DEPS "Build with system dependencies rather than Conan" OFF)
 
-list(APPEND CMAKE_MODULE_PATH ${CMAKE_BINARY_DIR}/ ${CMAKE_SOURCE_DIR}/cmake)
+# =============================================================================
+# Milvus dependency configuration
+# =============================================================================
+# MILVUS_DIR must be set to a fully built milvus repository
+
+if(NOT DEFINED MILVUS_DIR)
+    set(MILVUS_DIR "$ENV{MILVUS_DIR}")
+endif()
+
+if(NOT MILVUS_DIR OR MILVUS_DIR STREQUAL "")
+    # Try to auto-detect milvus directory
+    if(EXISTS "$ENV{HOME}/milvus/internal/core")
+        set(MILVUS_DIR "$ENV{HOME}/milvus")
+        message(STATUS "Auto-detected MILVUS_DIR: ${MILVUS_DIR}")
+    else()
+        message(FATAL_ERROR
+            "MILVUS_DIR is not set. Please set it to a fully built milvus repository.\n"
+            "Example: cmake -DMILVUS_DIR=/path/to/milvus ..\n"
+            "Or: export MILVUS_DIR=/path/to/milvus && cmake ..")
+    endif()
+endif()
+
+if(NOT EXISTS "${MILVUS_DIR}/internal/core")
+    message(FATAL_ERROR
+        "MILVUS_DIR does not appear to be a valid milvus repository.\n"
+        "Expected to find: ${MILVUS_DIR}/internal/core")
+endif()
+
+set(MILVUS_CORE_DIR "${MILVUS_DIR}/internal/core")
+set(MILVUS_OUTPUT_DIR "${MILVUS_CORE_DIR}/output")
+set(MILVUS_BUILD_DIR "${MILVUS_DIR}/cmake_build")
+
+# Check that milvus is built
+if(NOT EXISTS "${MILVUS_OUTPUT_DIR}/lib/libmilvus_core.so")
+    message(FATAL_ERROR
+        "Milvus does not appear to be built. Expected to find:\n"
+        "${MILVUS_OUTPUT_DIR}/lib/libmilvus_core.so\n"
+        "Please build milvus first using: cd ${MILVUS_DIR} && ./compile.sh compile-no-ut")
+endif()
+
+if(NOT EXISTS "${MILVUS_OUTPUT_DIR}/lib/libmilvus-planparser.so")
+    message(FATAL_ERROR
+        "Plan parser not found. Expected to find:\n"
+        "${MILVUS_OUTPUT_DIR}/lib/libmilvus-planparser.so\n"
+        "Please build milvus first using: cd ${MILVUS_DIR} && make plan-parser-so")
+endif()
+
+message(STATUS "Using milvus from: ${MILVUS_DIR}")
+
+# =============================================================================
+# C++ Standard and Compiler settings
+# =============================================================================
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED True)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(COMPILER_SUPPORTS_CXX17 True)
-if(LINUX)
-  # When building for Linux, tell the dynamic loader to load shared libraries
-  # from executable's directory. This also prevents CMake from leaking build
-  # paths into the distributed executable.
-  set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
-  set(CMAKE_INSTALL_RPATH "$ORIGIN")
-endif()
-if(APPLE)
-  set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0)
-endif()
-set(CMAKE_VERBOSE_MAKEFILE ON)
+
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-  set(CMAKE_CXX_FLAGS "-g  -Wall -fPIC ${CMAKE_CXX_FLAGS}")
+    set(CMAKE_CXX_FLAGS "-g -Wall -fPIC ${CMAKE_CXX_FLAGS}")
 else()
-  set(CMAKE_CXX_FLAGS "-O3 -Wall -fPIC ${CMAKE_CXX_FLAGS}")
+    set(CMAKE_CXX_FLAGS "-O3 -Wall -fPIC ${CMAKE_CXX_FLAGS}")
 endif()
 
-
-if(CMAKE_LITE_BUILD_TYPE STREQUAL "SHARED")
-  set(LITE_BUILD_TYPE "SHARED")
-else()
-  set(LITE_BUILD_TYPE "STATIC")
+if(LINUX)
+    set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
+    set(CMAKE_INSTALL_RPATH "$ORIGIN")
 endif()
 
 if(APPLE)
-  if(DEFINED ENV{HOMEBREW_PREFIX})
-    message(STATUS "Homebrew prefix from environment: $ENV{HOMEBREW_PREFIX}")
-    set(OMP_INCLUDE $ENV{HOMEBREW_PREFIX}/opt/libomp/include)
-    include_directories($ENV{HOMEBREW_PREFIX}/opt/libomp/include)
-    link_directories($ENV{HOMEBREW_PREFIX}/opt/libomp/lib)
-
-  else()
-    message(STATUS "Homebrew prefix from environment not found, use default")
-    set(OMP_INCLUDE /opt/homebrew/opt/libomp/include)
-    include_directories(/opt/homebrew/opt/libomp/include)
-    link_directories(/opt/homebrew/opt/libomp/lib)
-  endif()
-
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -lomp")
-  set(OpenMP_C "${CMAKE_C_COMPILER}")
-  set(OpenMP_C_FLAGS "-Xclang -fopenmp -I${OMP_INCLUDE}")
-  set(OpenMP_C_LIB_NAMES "libomp")
-  set(OpenMP_libomp_LIBRARY "omp")
-
-  set(OpenMP_CXX "${CMAKE_CXX_COMPILER}")
-  set(OpenMP_CXX_FLAGS "-Xclang -fopenmp -I${OMP_INCLUDE}")
-  set(OpenMP_CXX_LIB_NAMES "libomp")
-  set(OpenMP_libomp_LIBRARY "omp")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0)
 endif()
 
+set(CMAKE_VERBOSE_MAKEFILE ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
-set(MILVUS_LITE True)
 
-include(FetchContent)
+if(CMAKE_LITE_BUILD_TYPE STREQUAL "SHARED")
+    set(LITE_BUILD_TYPE "SHARED")
+else()
+    set(LITE_BUILD_TYPE "STATIC")
+endif()
 
-set(CONAN_LIBS "${CONAN_LIBS};marisa::marisa;")
+# =============================================================================
+# Include directories from milvus
+# =============================================================================
+include_directories(${MILVUS_CORE_DIR}/src)
+include_directories(${MILVUS_CORE_DIR}/src/thirdparty)
+include_directories(${MILVUS_CORE_DIR}/thirdparty)
+include_directories(${MILVUS_OUTPUT_DIR}/include)
+include_directories(${MILVUS_CORE_DIR}/src/pb)  # For pre-generated .pb.h files
 
-find_package(SQLiteCpp REQUIRED)
-include_directories(${SQLiteCpp_INCLUDE_DIRS})
+# Read include directories from CMakeCache.txt
+if(EXISTS "${MILVUS_BUILD_DIR}/CMakeCache.txt")
+    file(STRINGS "${MILVUS_BUILD_DIR}/CMakeCache.txt" CACHE_LINES)
+    foreach(LINE ${CACHE_LINES})
+        if(LINE MATCHES "^KNOWHERE_INCLUDE_DIR:INTERNAL=(.+)$")
+            set(KNOWHERE_INCLUDE_DIR "${CMAKE_MATCH_1}")
+        elseif(LINE MATCHES "^SIMDJSON_INCLUDE_DIR:INTERNAL=(.+)$")
+            set(SIMDJSON_INCLUDE_DIR "${CMAKE_MATCH_1}")
+        elseif(LINE MATCHES "^TANTIVY_INCLUDE_DIR:INTERNAL=(.+)$")
+            set(TANTIVY_INCLUDE_DIR "${CMAKE_MATCH_1}")
+        elseif(LINE MATCHES "^MILVUS_COMMON_INCLUDE_DIR:INTERNAL=(.+)$")
+            set(MILVUS_COMMON_INCLUDE_DIR "${CMAKE_MATCH_1}")
+        elseif(LINE MATCHES "^MILVUS_STORAGE_INCLUDE_DIR:INTERNAL=(.+)$")
+            set(MILVUS_STORAGE_INCLUDE_DIR "${CMAKE_MATCH_1}")
+        endif()
+    endforeach()
 
-find_package(antlr4-runtime REQUIRED)
-include_directories(${antlr4-cppruntime_INCLUDES})
+    if(KNOWHERE_INCLUDE_DIR)
+        include_directories(${KNOWHERE_INCLUDE_DIR})
+        message(STATUS "KNOWHERE_INCLUDE_DIR: ${KNOWHERE_INCLUDE_DIR}")
+    endif()
+    if(SIMDJSON_INCLUDE_DIR)
+        include_directories(${SIMDJSON_INCLUDE_DIR})
+        message(STATUS "SIMDJSON_INCLUDE_DIR: ${SIMDJSON_INCLUDE_DIR}")
+    endif()
+    if(TANTIVY_INCLUDE_DIR)
+        string(REPLACE ";" " " TANTIVY_INCLUDE_DIRS "${TANTIVY_INCLUDE_DIR}")
+        separate_arguments(TANTIVY_INCLUDE_LIST UNIX_COMMAND "${TANTIVY_INCLUDE_DIRS}")
+        foreach(DIR ${TANTIVY_INCLUDE_LIST})
+            include_directories(${DIR})
+        endforeach()
+        message(STATUS "TANTIVY_INCLUDE_DIR: ${TANTIVY_INCLUDE_DIR}")
+    endif()
+    if(MILVUS_COMMON_INCLUDE_DIR)
+        include_directories(${MILVUS_COMMON_INCLUDE_DIR})
+        message(STATUS "MILVUS_COMMON_INCLUDE_DIR: ${MILVUS_COMMON_INCLUDE_DIR}")
+    endif()
+    if(MILVUS_STORAGE_INCLUDE_DIR)
+        include_directories(${MILVUS_STORAGE_INCLUDE_DIR})
+        message(STATUS "MILVUS_STORAGE_INCLUDE_DIR: ${MILVUS_STORAGE_INCLUDE_DIR}")
+    endif()
+endif()
 
-# note: gRPC needs to be included before protobuf when using system dependencies.
-find_package(gRPC REQUIRED)
-include_directories(${gRPC_INCLUDE_DIRS})
+# Load conan configuration from milvus build if available
+if(EXISTS "${MILVUS_BUILD_DIR}/conan/conanbuildinfo.cmake")
+    include("${MILVUS_BUILD_DIR}/conan/conanbuildinfo.cmake")
+    conan_basic_setup(TARGETS NO_OUTPUT_DIRS)
+    include_directories(${CONAN_INCLUDE_DIRS})
+endif()
+
+# =============================================================================
+# Link directories
+# =============================================================================
+link_directories(${MILVUS_OUTPUT_DIR}/lib)
+link_directories(${MILVUS_BUILD_DIR}/lib)
+if(CONAN_LIB_DIRS)
+    link_directories(${CONAN_LIB_DIRS})
+endif()
+
+# =============================================================================
+# Find required packages (from conan or system)
+# =============================================================================
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_BINARY_DIR}/ ${MILVUS_BUILD_DIR}/ ${MILVUS_BUILD_DIR}/conan/)
+
+# Find protoc executable from conan
+file(GLOB PROTOC_PATHS "$ENV{HOME}/.conan/data/protobuf/3.21.4/_/_/package/*/bin/protoc")
+if(PROTOC_PATHS)
+    list(GET PROTOC_PATHS 0 Protobuf_PROTOC_EXECUTABLE)
+    set(Protobuf_PROTOC_EXECUTABLE ${Protobuf_PROTOC_EXECUTABLE} CACHE STRING "Protobuf compiler")
+    message(STATUS "Found protoc: ${Protobuf_PROTOC_EXECUTABLE}")
+endif()
 
 find_package(Protobuf REQUIRED)
-if(USE_SYSTEM_DEPS)
-  set(PROTOBUF_LIBRARIES protobuf::libprotobuf)
-else()
-  set(PROTOBUF_LIBRARIES protobuf::protobuf)
-  include_directories(${protobuf_INCLUDE_DIRS})
-endif()
-
-find_package(TBB REQUIRED)
-include_directories(${TBB_tbb_INCLUDE_DIRS})
-
+find_package(gRPC REQUIRED)
 find_package(nlohmann_json REQUIRED)
-include_directories(${nlohmann_json_INCLUDE_DIRS})
-
-find_package(Boost REQUIRED)
-include_directories(${Boost_INCLUDE_DIRS})
-
-find_package(Libevent REQUIRED)
-include_directories(${libevent_INCLUDE_DIRS})
-
-find_package(folly REQUIRED)
-include_directories(${Folly_INCLUDE_DIRS})
-
-find_package(fmt REQUIRED)
-include_directories(${fmt_INCLUDE_DIRS})
-
-find_package(glog REQUIRED)
-include_directories(${glog_INCLUDE_DIRS})
-
-find_package(gflags REQUIRED)
-include_directories(${gflags_INCLUDE_DIRS})
-
-find_package(Arrow REQUIRED)
-if(USE_SYSTEM_DEPS)
-  find_package(Parquet REQUIRED)
-  set(ARROW_LIBRARIES Arrow::arrow_shared Parquet::parquet_shared)
-else()
-  set(ARROW_LIBRARIES arrow::arrow)
-  include_directories(${arrow_INCLUDE_DIRS})
-endif()
-
-find_package(re2 REQUIRED)
-include_directories(${re2_INCLUDE_DIRS})
-link_directories(${re2_LIB_DIRS})
-
-find_package(double-conversion REQUIRED)
-include_directories(${double-conversion_INCLUDE_DIRS})
-
-find_package(prometheus-cpp REQUIRED)
-if(USE_SYSTEM_DEPS)
-  set(PROMETHEUS_CPP_TARGETS prometheus-cpp::pull)
-else()
-  set(PROMETHEUS_CPP_TARGETS prometheus-cpp::prometheus-cpp)
-  include_directories(${prometheus-cpp_INCLUDE_DIRS})
-endif()
-
-if(USE_SYSTEM_DEPS)
-  find_package(Marisa REQUIRED)
-  set(MARISA_LIBRARIES Marisa::marisa)
-else()
-  find_package(marisa REQUIRED)
-  set(MARISA_LIBRARIES marisa::marisa)
-  include_directories(${marisa_INCLUDE_DIRS})
-endif()
-
 find_package(yaml-cpp REQUIRED)
-include_directories(${yaml-cpp_INCLUDE_DIRS})
-
-find_package(RapidJSON REQUIRED)
-include_directories(${RapidJSON_INCLUDE_DIRS})
-
 find_package(roaring REQUIRED)
+find_package(TBB REQUIRED)
+find_package(Arrow REQUIRED)
+
+# Find SQLiteCpp (not in milvus conan, search in user's conan cache)
+find_library(SQLITECPP_LIBRARY NAMES SQLiteCpp
+    PATHS
+    $ENV{HOME}/.conan/data/sqlitecpp/*/package/*/lib
+    $ENV{HOME}/.conan/data/sqlitecpp/3.3.1/_/_/package/*/lib
+    /usr/local/lib
+    /usr/lib
+    PATH_SUFFIXES lib
+)
+
+find_path(SQLITECPP_INCLUDE_DIR SQLiteCpp/Database.h
+    PATHS
+    $ENV{HOME}/.conan/data/sqlitecpp/*/package/*/include
+    $ENV{HOME}/.conan/data/sqlitecpp/3.3.1/_/_/package/*/include
+    /usr/local/include
+    /usr/include
+)
+
+if(SQLITECPP_LIBRARY AND SQLITECPP_INCLUDE_DIR)
+    message(STATUS "Found SQLiteCpp: ${SQLITECPP_LIBRARY}")
+    message(STATUS "SQLiteCpp include: ${SQLITECPP_INCLUDE_DIR}")
+    include_directories(${SQLITECPP_INCLUDE_DIR})
+else()
+    message(FATAL_ERROR "SQLiteCpp not found. Please install it via: conan install sqlitecpp/3.3.1@")
+endif()
+
+# Find SQLite3 (SQLiteCpp dependency) - must use conan version with column_metadata
+# Package 2127783e18b8d9845e0992adb0eae0e52c4ee834 has enable_column_metadata=True
+set(SQLITE3_LIBRARY "$ENV{HOME}/.conan/data/sqlite3/3.45.0/_/_/package/2127783e18b8d9845e0992adb0eae0e52c4ee834/lib/libsqlite3.a")
+if(NOT EXISTS "${SQLITE3_LIBRARY}")
+    find_library(SQLITE3_LIBRARY NAMES sqlite3
+        PATHS
+        $ENV{HOME}/.conan/data/sqlite3/*/package/*/lib
+        NO_DEFAULT_PATH
+    )
+endif()
+message(STATUS "Using SQLite3: ${SQLITE3_LIBRARY}")
+
+set(PROTOBUF_LIBRARIES protobuf::protobuf)
+set(ARROW_LIBRARIES arrow::arrow)
+
+include_directories(${Protobuf_INCLUDE_DIRS})
+include_directories(${gRPC_INCLUDE_DIRS})
+include_directories(${nlohmann_json_INCLUDE_DIRS})
+include_directories(${yaml-cpp_INCLUDE_DIRS})
 include_directories(${roaring_INCLUDE_DIRS})
+include_directories(${TBB_tbb_INCLUDE_DIRS})
+include_directories(${arrow_INCLUDE_DIRS})
 
-find_package(prometheus-cpp REQUIRED)
-include_directories(${prometheus-cpp_INCLUDE_DIRS})
-
-if(NOT USE_SYSTEM_DEPS)
-  include(${CMAKE_BINARY_DIR}/conanbuildinfo.cmake)
-endif()
-
-FetchContent_Declare(
-  simdjson
-  GIT_REPOSITORY https://github.com/simdjson/simdjson.git
-  GIT_TAG v3.1.7)
-FetchContent_MakeAvailable(simdjson)
-
-include_directories(${simdjson_SOURCE_DIR}/include)
-
-add_definitions(-DANTLR4CPP_STATIC)
-add_definitions(-DHAVE_CPP_STDLIB)
-add_definitions(-DMILVUS_LITE)
-add_definitions(-DFMT_HEADER_ONLY)
-
-if(APPLE)
-  add_definitions("-D_GNU_SOURCE")
-endif()
-
-file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/pb)
-
-add_library(
-  milvus_proto STATIC
-  "${CMAKE_SOURCE_DIR}/src/proto/plan.proto"
-  "${CMAKE_SOURCE_DIR}/src/proto/schema.proto"
-  "${CMAKE_SOURCE_DIR}/src/proto/common.proto"
-  "${CMAKE_SOURCE_DIR}/src/proto/segcore.proto"
-  "${CMAKE_SOURCE_DIR}/src/proto/milvus.proto"
-  "${CMAKE_SOURCE_DIR}/src/proto/msg.proto"
-  "${CMAKE_SOURCE_DIR}/src/proto/feder.proto"
-  "${CMAKE_SOURCE_DIR}/src/proto/cgo_msg.proto"
-  "${CMAKE_SOURCE_DIR}/src/proto/index_cgo_msg.proto"
-  "${CMAKE_SOURCE_DIR}/src/proto/rg.proto")
-
+# =============================================================================
+# Proto generation (milvus-lite specific protos only)
+# =============================================================================
+set(PROTO_DIR "${MILVUS_BUILD_DIR}/thirdparty/milvus-proto/proto")
 set(PROTO_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/pb")
+file(MAKE_DIRECTORY ${PROTO_BINARY_DIR})
+
+include_directories(${PROTO_BINARY_DIR})
+
+# Generate only the milvus-lite specific protos (for gRPC service)
+add_library(milvus_proto STATIC
+    "${CMAKE_SOURCE_DIR}/src/proto/milvus.proto"
+    "${CMAKE_SOURCE_DIR}/src/proto/msg.proto"
+    "${CMAKE_SOURCE_DIR}/src/proto/feder.proto"
+    "${CMAKE_SOURCE_DIR}/src/proto/rg.proto"
+)
 
 protobuf_generate(
-  TARGET milvus_proto IMPORT_DIRS "${CMAKE_SOURCE_DIR}/src/proto"
-  PROTOC_OUT_DIR "${PROTO_BINARY_DIR}")
+    TARGET milvus_proto
+    IMPORT_DIRS "${CMAKE_SOURCE_DIR}/src/proto" "${PROTO_DIR}"
+    PROTOC_OUT_DIR "${PROTO_BINARY_DIR}"
+)
 
+# Generate gRPC service
 add_library(milvus_grpc_service STATIC
-            "${CMAKE_SOURCE_DIR}/src/proto/milvus.proto")
+    "${CMAKE_SOURCE_DIR}/src/proto/milvus.proto"
+)
 
 target_link_libraries(milvus_grpc_service gRPC::grpc++ milvus_proto)
 
 protobuf_generate(
-  TARGET
-  milvus_grpc_service
-  # OUT_VAR PROTO_GENERATED_FILES
-  LANGUAGE
-  grpc
-  GENERATE_EXTENSIONS
-  .grpc.pb.h
-  .grpc.pb.cc
-  PLUGIN
-  "protoc-gen-grpc=\$<TARGET_FILE:gRPC::grpc_cpp_plugin>"
-  IMPORT_DIRS
-  "${CMAKE_SOURCE_DIR}/src/proto"
-  PROTOC_OUT_DIR
-  "${PROTO_BINARY_DIR}")
+    TARGET milvus_grpc_service
+    LANGUAGE grpc
+    GENERATE_EXTENSIONS .grpc.pb.h .grpc.pb.cc
+    PLUGIN "protoc-gen-grpc=\$<TARGET_FILE:gRPC::grpc_cpp_plugin>"
+    IMPORT_DIRS "${CMAKE_SOURCE_DIR}/src/proto" "${PROTO_DIR}"
+    PROTOC_OUT_DIR "${PROTO_BINARY_DIR}"
+)
 
-include_directories("${CMAKE_SOURCE_DIR}/src/parser/")
-include_directories("${CMAKE_SOURCE_DIR}/src/parser/antlr/")
-include_directories("${CMAKE_BINARY_DIR}/pb")
+# =============================================================================
+# Definitions
+# =============================================================================
+add_definitions(-DMILVUS_LITE)
+add_definitions(-DFMT_HEADER_ONLY)
+add_definitions(-DHAVE_CPP_STDLIB)
+
+if(APPLE)
+    add_definitions("-D_GNU_SOURCE")
+    if(DEFINED ENV{HOMEBREW_PREFIX})
+        set(OMP_INCLUDE $ENV{HOMEBREW_PREFIX}/opt/libomp/include)
+        include_directories($ENV{HOMEBREW_PREFIX}/opt/libomp/include)
+        link_directories($ENV{HOMEBREW_PREFIX}/opt/libomp/lib)
+    else()
+        set(OMP_INCLUDE /opt/homebrew/opt/libomp/include)
+        include_directories(/opt/homebrew/opt/libomp/include)
+        link_directories(/opt/homebrew/opt/libomp/lib)
+    endif()
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -lomp")
+endif()
+
+# =============================================================================
+# Source directories
+# =============================================================================
+include_directories("${CMAKE_SOURCE_DIR}/src/")
 include_directories("${CMAKE_BINARY_DIR}")
-include_directories(${PROTO_BINARY_DIR})
 
-add_library(
-  parser STATIC
-  "${CMAKE_SOURCE_DIR}/src/parser/parser.cc"
-  "${CMAKE_SOURCE_DIR}/src/parser/antlr/PlanBaseVisitor.cpp"
-  "${CMAKE_SOURCE_DIR}/src/parser/antlr/PlanLexer.cpp"
-  "${CMAKE_SOURCE_DIR}/src/parser/antlr/PlanParser.cpp"
-  "${CMAKE_SOURCE_DIR}/src/parser/antlr/PlanVisitor.cpp")
-
-target_link_libraries(parser milvus_proto ${antlr4-cppruntime_LIBRARIES})
-
-include(thirdparty/milvus/internal/core/cmake/BuildUtils.cmake)
-include(thirdparty/milvus/internal/core/cmake/Utils.cmake)
-set(WITH_LIGHT ON CACHE BOOL "" FORCE)
-add_subdirectory(thirdparty/milvus/internal/core/thirdparty/knowhere)
-
-include_directories(
-  "${CMAKE_SOURCE_DIR}/thirdparty/milvus/internal/core/thirdparty/")
-include_directories(
-  "${CMAKE_SOURCE_DIR}/thirdparty/milvus/internal/core/thirdparty/tantivy/tantivy-binding/include/"
-)
-include_directories(
-  "${CMAKE_SOURCE_DIR}/thirdparty/milvus/internal/core/thirdparty/tantivy/")
-
-include_directories("${knowhere_SOURCE_DIR}/include")
-
-
-#include(cmake/milvus-storage.cmake)
-
-include_directories("${CMAKE_SOURCE_DIR}/thirdparty/milvus/internal/core/src/")
-add_library(
-  boost_bitset_ext
-  thirdparty/milvus/internal/core/thirdparty/boost_ext/dynamic_bitset_ext.cpp)
-
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-  set(CARGO_CMD cargo build)
-else()
-  set(CARGO_CMD cargo build --release)
-endif()
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Android" AND CMAKE_SYSTEM_PROCESSOR STREQUAL
-                                            "aarch64")
-  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(CARGO_CMD cargo build --target aarch64-linux-android)
-  else()
-    set(CARGO_CMD cargo build --target aarch64-linux-android --release)
-  endif()
-
-endif()
-
-set(HOME_VAR $ENV{HOME})
-
-add_custom_command(
-  OUTPUT ls_cargo
-  COMMENT "ls cargo"
-  COMMAND ls ${HOME_VAR}/.cargo/bin/)
-
-add_custom_target(ls_cargo_target DEPENDS ls_cargo)
-
-add_custom_command(
-  OUTPUT compile_tantivy
-  COMMENT "Compiling tantivy binding"
-  COMMAND CARGO_TARGET_DIR=${CMAKE_CURRENT_BINARY_DIR}
-          MACOSX_DEPLOYMENT_TARGET=11.0 ${CARGO_CMD}
-  WORKING_DIRECTORY
-    ${CMAKE_SOURCE_DIR}/thirdparty/milvus/internal/core/thirdparty/tantivy/tantivy-binding
-  DEPENDS ls_cargo_target)
-
-add_custom_target(tantivy_binding_target DEPENDS compile_tantivy)
-
-add_library(tantivy_binding STATIC IMPORTED)
-string(TOLOWER ${CMAKE_BUILD_TYPE} CMAKE_BUILD_TYPE_LOWER)
-set(IMPORT_LOCATION "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_BUILD_TYPE_LOWER}/libtantivy_binding.a")
-
-if(CMAKE_SYSTEM_NAME STREQUAL "Android" AND CMAKE_SYSTEM_PROCESSOR STREQUAL
-                                            "aarch64")
-  set(IMPORT_LOCATION
-      "${CMAKE_CURRENT_BINARY_DIR}/aarch64-linux-android/${CMAKE_BUILD_TYPE_LOWER}/libtantivy_binding.a"
-  )
-endif()
-
-set_target_properties(
-  tantivy_binding
-  PROPERTIES
-    IMPORTED_GLOBAL TRUE
-    IMPORTED_LOCATION "${IMPORT_LOCATION}"
-    INTERFACE_INCLUDE_DIRECTORIES
-    "${CMAKE_SOURCE_DIR}/thirdparty/milvus/internal/core/thirdparty/tantivy/tantivy-binding/include/"
+# =============================================================================
+# milite library
+# =============================================================================
+add_library(milite ${LITE_BUILD_TYPE}
+    ${CMAKE_SOURCE_DIR}/src/parser/parser.cc
+    ${CMAKE_SOURCE_DIR}/src/storage/collection_meta.cpp
+    ${CMAKE_SOURCE_DIR}/src/storage/collection_data.cpp
+    ${CMAKE_SOURCE_DIR}/src/storage/bm25_stats.cpp
+    ${CMAKE_SOURCE_DIR}/src/storage/storage.cpp
+    ${CMAKE_SOURCE_DIR}/src/timer.cpp
+    ${CMAKE_SOURCE_DIR}/src/index.cpp
+    ${CMAKE_SOURCE_DIR}/src/milvus_local.cpp
+    ${CMAKE_SOURCE_DIR}/src/segcore_wrapper.cpp
+    ${CMAKE_SOURCE_DIR}/src/milvus_proxy.cpp
+    ${CMAKE_SOURCE_DIR}/src/create_collection_task.cpp
+    ${CMAKE_SOURCE_DIR}/src/create_index_task.cpp
+    ${CMAKE_SOURCE_DIR}/src/search_task.cpp
+    ${CMAKE_SOURCE_DIR}/src/insert_task.cpp
+    ${CMAKE_SOURCE_DIR}/src/query_task.cpp
+    ${CMAKE_SOURCE_DIR}/src/delete_task.cpp
+    ${CMAKE_SOURCE_DIR}/src/upsert_task.cpp
+    ${CMAKE_SOURCE_DIR}/src/schema_util.cpp
+    ${CMAKE_SOURCE_DIR}/src/re_scorer.cpp
+    ${CMAKE_SOURCE_DIR}/src/hybrid_search_task.cpp
+    ${CMAKE_SOURCE_DIR}/src/function/function_executor.cpp
+    ${CMAKE_SOURCE_DIR}/src/function/bm25_function.cpp
 )
 
-add_dependencies(tantivy_binding tantivy_binding_target)
-
-execute_process(
-  COMMAND git diff --quiet
-  WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/thirdparty/milvus
-  RESULT_VARIABLE CHECK_RESULT)
-
-if(${CHECK_RESULT} EQUAL 0)
-  message("Apply milvus patch...")
-  execute_process(
-    COMMAND git apply ${CMAKE_SOURCE_DIR}/thirdparty/milvus.patch
-    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}/thirdparty/milvus
-    OUTPUT_VARIABLE result)
-else()
-  message("Milvus not need applying patch...")
+# Find folly library
+find_library(FOLLY_LIBRARY NAMES folly
+    PATHS
+    ${MILVUS_OUTPUT_DIR}/lib
+    ${MILVUS_BUILD_DIR}/lib
+)
+if(FOLLY_LIBRARY)
+    message(STATUS "Found folly: ${FOLLY_LIBRARY}")
 endif()
 
-set(MILVUS_ENGINE_SRC "${CMAKE_SOURCE_DIR}/thirdparty/milvus/internal/core/src")
+# Find glog library
+find_library(GLOG_LIBRARY NAMES glog
+    PATHS
+    ${MILVUS_OUTPUT_DIR}/lib
+    ${MILVUS_BUILD_DIR}/lib
+)
+if(GLOG_LIBRARY)
+    message(STATUS "Found glog: ${GLOG_LIBRARY}")
+endif()
 
-add_subdirectory(thirdparty/milvus/internal/core/src/log)
-add_subdirectory(thirdparty/milvus/internal/core/src/config)
-add_subdirectory(thirdparty/milvus/internal/core/src/common)
-add_subdirectory(thirdparty/milvus/internal/core/src/storage)
-add_subdirectory(thirdparty/milvus/internal/core/src/query)
-add_subdirectory(thirdparty/milvus/internal/core/src/exec)
-add_subdirectory(thirdparty/milvus/internal/core/src/index)
-add_subdirectory(thirdparty/milvus/internal/core/src/segcore)
-add_subdirectory(thirdparty/milvus/internal/core/src/bitset)
-add_subdirectory(thirdparty/milvus/internal/core/src/indexbuilder)
-add_subdirectory(thirdparty/milvus/internal/core/src/futures)
-add_subdirectory(thirdparty/milvus/internal/core/src/monitor)
-
-add_library(milvus_core STATIC
-    $<TARGET_OBJECTS:milvus_log>
-    $<TARGET_OBJECTS:milvus_config>
-    $<TARGET_OBJECTS:milvus_common>
-    $<TARGET_OBJECTS:milvus_storage>
-    $<TARGET_OBJECTS:milvus_index>
-    $<TARGET_OBJECTS:milvus_query>
-    $<TARGET_OBJECTS:milvus_segcore>
-    $<TARGET_OBJECTS:milvus_indexbuilder>
-    $<TARGET_OBJECTS:milvus_exec>
-    $<TARGET_OBJECTS:milvus_bitset>
-    $<TARGET_OBJECTS:milvus_futures>
-    $<TARGET_OBJECTS:milvus_monitor>
+target_link_libraries(milite
+    PUBLIC
+    milvus_proto
+    milvus_core
+    milvus-storage
+    milvus-common
+    ${MILVUS_OUTPUT_DIR}/lib/libmilvus-planparser.so
+    ${MILVUS_OUTPUT_DIR}/lib/libmilvus-planparser-cpp.so
+    ${FOLLY_LIBRARY}
+    ${GLOG_LIBRARY}
+    yaml-cpp
+    roaring::roaring
+    ${SQLITECPP_LIBRARY}
+    ${SQLITE3_LIBRARY}
+    TBB::tbb
+    ${PROTOBUF_LIBRARIES}
+    ${ARROW_LIBRARIES}
+    pthread
+    dl
 )
 
-target_link_libraries(
-  milvus_core
-  PUBLIC
-  milvus_proto
-  ${PROMETHEUS_CPP_TARGET}
-  knowhere
+# Workaround for milvus tantivy header missing inline keyword on set_tokenizer_options
+# This causes multiple definition errors when included in multiple translation units
+target_link_options(milite PUBLIC "LINKER:--allow-multiple-definition")
+
+# =============================================================================
+# milvus_service library
+# =============================================================================
+add_library(milvus_service STATIC
+    "${CMAKE_SOURCE_DIR}/src/milvus_service_impl.cpp"
 )
 
+target_link_libraries(milvus_service
+    PUBLIC
+    milvus_grpc_service
+)
+
+# =============================================================================
+# milvus executable
+# =============================================================================
+add_executable(milvus src/server.cpp)
+
+target_link_libraries(milvus
+    milvus_service
+    milite
+)
+
+# =============================================================================
+# Unit tests
+# =============================================================================
 if(ENABLE_UNIT_TESTS)
-  include(CTest)
-  enable_testing()
+    include(CTest)
+    enable_testing()
+    add_subdirectory(src/unittest)
 endif()
 
-add_subdirectory(src)
-
+# =============================================================================
+# Memory check
+# =============================================================================
 find_program(MEMORYCHECK_COMMAND NAMES valgrind)
 set(MEMORYCHECK_COMMAND_OPTIONS
     "--trace-children=yes --track-origins=yes --leak-check=full --show-leak-kinds=all"

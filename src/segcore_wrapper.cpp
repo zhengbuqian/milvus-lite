@@ -176,14 +176,25 @@ SegcoreWrapper::Insert(int64_t size, const std::string& insert_record_proto) {
             }
         }
 
+        // Remove system fields from InsertRecord before passing to segcore
+        // (segcore collection schema doesn't include system fields)
+        ::milvus::proto::segcore::InsertRecord filtered_record;
+        filtered_record.set_num_rows(r.num_rows());
+        for (const auto& field_data : r.fields_data()) {
+            if (field_data.field_id() >= kStartOfUserFieldId) {
+                filtered_record.add_fields_data()->CopyFrom(field_data);
+            }
+        }
+        auto filtered_proto = filtered_record.SerializeAsString();
+
         CHECK_STATUS(Status(::Insert(segment_,
                                      offset,
                                      size,
                                      row_ids.data(),
                                      timestamps.data(),
                                      reinterpret_cast<const uint8_t*>(
-                                         insert_record_proto.data()),
-                                     insert_record_proto.size())),
+                                         filtered_proto.data()),
+                                     filtered_proto.size())),
                      "Insert failed:");
         return Status::Ok();
     } catch (std::exception& e) {
@@ -216,7 +227,8 @@ SegcoreWrapper::Retrieve(const std::string& plan, RetrieveResult* result) {
                                    GetTimestamp(),
                                    DEFAULT_MAX_OUTPUT_SIZE,
                                    false,
-                                   2);
+                                   2,
+                                   0);  // collection_ttl
         std::mutex mu;
         mu.lock();
         future_register_ready_callback(
@@ -257,7 +269,7 @@ SegcoreWrapper::Search(const std::string& plan,
             "Parse placeholder group failed");
         SearchResultWrapper search_result;
         auto job = ::AsyncSearch(
-            {}, segment_, search_plan.plan_, group.group_, GetTimestamp(), 2);
+            {}, segment_, search_plan.plan_, group.group_, GetTimestamp(), 2, 0);  // collection_ttl
         std::mutex mu;
         mu.lock();
         future_register_ready_callback(
@@ -282,8 +294,13 @@ SegcoreWrapper::Search(const std::string& plan,
             "Reduce search result failed");
         result->result_.resize(result->slice_nqs_.size());
         for (size_t i = 0; i < result->slice_nqs_.size(); i++) {
+            int64_t scanned_remote_bytes = 0, scanned_total_bytes = 0;
             CHECK_STATUS(Status(::GetSearchResultDataBlob(
-                             &(result->result_[i]), result->blob_, i)),
+                             &(result->result_[i]),
+                             &scanned_remote_bytes,
+                             &scanned_total_bytes,
+                             result->blob_,
+                             static_cast<int32_t>(i))),
                          "Get search reault blob failed");
         }
 
@@ -296,13 +313,13 @@ SegcoreWrapper::Search(const std::string& plan,
 
 Status
 SegcoreWrapper::DeleteByIds(const std::string& ids, int64_t size) {
+    // New API: Delete(segment, size, ids, ids_size, timestamps)
     CHECK_STATUS(Status(::Delete(segment_,
-                                 0,
                                  size,
                                  reinterpret_cast<const uint8_t*>(ids.data()),
                                  ids.size(),
                                  GetTimestamps(size).data())),
-                 "Detete failed");
+                 "Delete failed");
     return Status::Ok();
 }
 

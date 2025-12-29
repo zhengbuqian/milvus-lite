@@ -20,6 +20,7 @@
 #include "function/function.h"
 #include "schema.pb.h"
 #include "status.h"
+#include "common/EasyAssert.h"
 #include "tantivy/tokenizer.h"
 
 namespace milvus::local::function {

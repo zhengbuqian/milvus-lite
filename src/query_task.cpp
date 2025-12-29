@@ -16,9 +16,7 @@
 #include <cstdint>
 #include <tuple>
 #include <vector>
-#include "antlr4-runtime.h"
 #include "parser/parser.h"
-#include "parser/utils.h"
 #include "common.h"
 #include "pb/plan.pb.h"
 #include "schema.pb.h"

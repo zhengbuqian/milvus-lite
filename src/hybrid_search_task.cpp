@@ -21,7 +21,6 @@
 #include "common.h"
 #include "common.pb.h"
 #include "log/Log.h"
-#include "parser/utils.h"
 #include "re_scorer.h"
 #include "schema_util.h"
 #include "status.h"

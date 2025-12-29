@@ -13,10 +13,8 @@
 // the License.
 
 #include "delete_task.h"
-#include "antlr4-runtime.h"
 #include "log/Log.h"
 #include "parser/parser.h"
-#include "parser/utils.h"
 #include "schema_util.h"
 #include "status.h"
 #include "string_util.hpp"

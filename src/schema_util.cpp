@@ -21,7 +21,6 @@
 #include <string>
 #include "common.h"
 #include "log/Log.h"
-#include "parser/utils.h"
 #include "parser/parser.h"
 
 namespace milvus::local {
@@ -519,10 +518,7 @@ TranslateOutputFields(
                 user_output_field.insert(output_name);
             } else {
                 if (schema.enable_dynamic_field()) {
-                    milvus::proto::schema::CollectionSchema schema_;
-                    schema_.CopyFrom(schema);
-                    auto helper = milvus::local::CreateSchemaHelper(&schema_);
-                    auto expr = ParseIdentifier(helper, name);
+                    auto expr = ParseIdentifier(schema, name);
                     if (expr->column_expr().info().nested_path_size() == 1 &&
                         expr->column_expr().info().nested_path(0) == name) {
                         result_field.insert(kMetaFieldName);

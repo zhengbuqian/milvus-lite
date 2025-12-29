@@ -16,8 +16,6 @@ class MilvusLiteConan(ConanFile):
         # folly
         "fmt/9.1.0#95259249fb7ef8c6b5674a40b00abba3",
         "folly/2023.10.30.08@milvus/dev#81d7729cd4013a1b708af3340a3b04d9",
-        # antlr
-        "antlr4-cppruntime/4.13.1",
         # sqlite
         "sqlitecpp/3.3.1",
         "onetbb/2021.9.0#4a223ff1b4025d02f31b65aedf5e7f4a",

@@ -18,9 +18,7 @@
 #include <iostream>
 #include <string>
 #include <vector>
-#include "antlr4-runtime.h"
 #include "parser/parser.h"
-#include "parser/utils.h"
 #include "pb/plan.pb.h"
 #include "pb/schema.pb.h"
 #include "pb/segcore.pb.h"
@@ -49,21 +47,15 @@ TEST(MilvusLocal, h) {
         milvus::proto::schema::CollectionSchema schema;
         schema.ParseFromString(schema_str);
 
-        // std::cout << schema.DebugString() << std::endl;
+        // Use the new plan parser
         std::string exprstr("id in [1, 2, 6, 5, 8, 9]");
-        antlr4::ANTLRInputStream input(exprstr);
-        PlanLexer lexer(&input);
-        antlr4::CommonTokenStream tokens(&lexer);
-        PlanParser parser(&tokens);
-        PlanParser::ExprContext* tree = parser.expr();
-        auto helper = milvus::CreateSchemaHelper(&schema);
-        milvus::PlanCCVisitor visitor(&helper);
-        auto res = std::any_cast<milvus::ExprWithDtype>(visitor.visit(tree));
+        auto parsed_expr = ParseIdentifier(schema, exprstr);
+
         {
             ::milvus::proto::plan::PlanNode plan;
             plan.mutable_query()->set_is_count(false);
             plan.mutable_query()->set_limit(5);
-            plan.mutable_query()->set_allocated_predicates(res.expr);
+            plan.mutable_query()->mutable_predicates()->CopyFrom(*parsed_expr);
             plan.add_output_field_ids(200);
             plan.add_output_field_ids(202);
             std::cout << plan.DebugString() << std::endl;
@@ -79,7 +71,7 @@ TEST(MilvusLocal, h) {
             std::cout << "===============================" << std::endl;
             ::milvus::proto::plan::PlanNode plan;
             plan.mutable_vector_anns()->set_field_id(201);
-            plan.mutable_vector_anns()->set_allocated_predicates(res.expr);
+            plan.mutable_vector_anns()->mutable_predicates()->CopyFrom(*parsed_expr);
             plan.mutable_vector_anns()->set_placeholder_tag("$0");
             plan.mutable_vector_anns()->set_vector_type(
                 ::milvus::proto::plan::VectorType::FloatVector);
@@ -149,20 +141,10 @@ TEST(MilvusLocal, parser) {
     milvus::proto::schema::CollectionSchema schema;
     schema.ParseFromString(schema_str);
 
-    // std::string exprstr("sc in [1, 2, 3, 4]");
-    // antlr4::ANTLRInputStream input(exprstr);
-    // PlanLexer lexer(&input);
-    // antlr4::CommonTokenStream tokens(&lexer);
-    // PlanParser parser(&tokens);
-
-    // PlanParser::ExprContext* tree = parser.expr();
-
-    // auto helper = milvus::CreateSchemaHelper(&schema);
-    // milvus::PlanCCVisitor visitor(&helper);
-    // auto res = std::any_cast<milvus::ExprWithDtype>(visitor.visit(tree));
-    // std::cout << res.expr->DebugString() << std::endl;
-    // std::cout << "---------------" << std::endl;
-    // std::cout << res.expr->term_expr().DebugString() << std::endl;
+    // Test the new parser
+    std::string exprstr("sc in [1, 2, 3, 4]");
+    auto parsed_expr = ParseIdentifier(schema, exprstr);
+    std::cout << parsed_expr->DebugString() << std::endl;
 }
 }  // namespace test
 }  // namespace milvus::local
